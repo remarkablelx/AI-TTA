@@ -3,16 +3,25 @@ import json
 import time
 import argparse
 from pathlib import Path
-from dotenv import load_dotenv
-from openai import OpenAI
+from uuid import uuid4
+
+MODULE_DIR = Path(__file__).resolve().parent
 
 # 初始化与配置加载
 
 def load_environment():
-    # 加载环境变量并返回千帆 API Key
-    load_dotenv(".env")
     api_key = os.getenv("QIANFAN_API_KEY")
     if not api_key:
+        try:
+            from dotenv import dotenv_values
+        except ImportError:
+            dotenv_values = None
+        if dotenv_values:
+            for directory in (MODULE_DIR, MODULE_DIR.parent.parent):
+                api_key = dotenv_values(directory / ".env").get("QIANFAN_API_KEY")
+                if api_key:
+                    break
+    if not api_key or api_key == "your_qianfan_api_key_here":
         raise ValueError("错误: 未在 .env 文件中找到 QIANFAN_API_KEY。")
     return api_key
 
@@ -39,8 +48,10 @@ def load_skeleton_data(file_path: str):
 # 大模型交互与报告生成
 
 def generate_report(input_json_path: str):
+    client = None
     try:
         api_key = load_environment()
+        from openai import OpenAI
         client = OpenAI(api_key=api_key, base_url="https://qianfan.baidubce.com/v2")
         skeleton_instances, meta_info = load_skeleton_data(input_json_path)
 
@@ -133,22 +144,20 @@ def generate_report(input_json_path: str):
         print("--- 第二阶段分析完成，报告已生成 ---")
 
         # 保存报告
-        output_dir = "../report"
-        os.makedirs(output_dir, exist_ok=True)
+        output_dir = MODULE_DIR.parent / "report"
+        if output_dir.resolve() != output_dir:
+            raise ValueError("报告目录不可用")
+        output_dir.mkdir(exist_ok=True)
+        output_report_path = output_dir / f"{Path(input_json_path).stem}_{uuid4().hex}_report.md"
+        with output_report_path.open("x", encoding="utf-8") as output:
+            output.write(final_report)
+        return final_report, str(output_report_path)
 
-        input_basename = os.path.splitext(os.path.basename(input_json_path))[0]
-        output_report_path = os.path.join(output_dir, f"{input_basename}_report.md")
-
-        with open(output_report_path, "w", encoding="utf-8") as f:
-            f.write(final_report)
-
-        print(f"\n分析报告已成功保存至: {os.path.abspath(output_report_path)}")
-
-        return final_report, os.path.abspath(output_report_path)
-
-    except Exception as e:
-        print(f"程序执行出错: {e}")
+    except Exception:
         return None, None
+    finally:
+        if client is not None:
+            client.close()
 
 
 if __name__ == '__main__':
@@ -156,9 +165,12 @@ if __name__ == '__main__':
     parser.add_argument(
         '--input',
         type=str,
-        default=r'../json/test_ball_detect_pose_detect.json',
+        default=str(MODULE_DIR.parent / "json/test_ball_detect_pose_detect.json"),
         help='输入的骨骼点JSON文件路径'
     )
     args = parser.parse_args()
 
-    generate_report(args.input)
+    _, report_path = generate_report(args.input)
+    if not report_path:
+        parser.error("报告生成失败，请检查配置和输入数据")
+    print(report_path)

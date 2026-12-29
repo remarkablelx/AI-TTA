@@ -10,7 +10,7 @@
 
 ```javascript
 const api = axios.create({
-  baseURL: 'http://192.168.223.250:5000', // 后端接口基础 URL
+  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000', // 后端接口基础 URL
 });
 ```
 

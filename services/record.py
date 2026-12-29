@@ -2,7 +2,7 @@ from models.record import db, Record
 from models.video import Video
 from models.result import Result
 from datetime import datetime, timedelta
-from sqlalchemy.exc import SQLAlchemyError, NoResultFound
+from models.user import User
 from sqlalchemy import or_
 
 class RecordService:
@@ -45,10 +45,10 @@ class RecordService:
                     'per_page': page_size
                 }
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'获取分析记录失败{str(e)}'
+                'message': '获取分析记录失败'
             }
 
     @staticmethod
@@ -60,6 +60,10 @@ class RecordService:
         """
         try:
             # 创建新记录对象
+            if not video_id or not db.session.get(Video, video_id):
+                return {"code": "-1", "message": "视频不存在"}
+            if not user_id or not db.session.get(User, user_id):
+                return {"code": "-1", "message": "用户不存在"}
             new_record = Record(
                 video_id = video_id,
                 user_id = user_id,
@@ -74,11 +78,11 @@ class RecordService:
                 'message':'记录添加成功',
                 'record':new_record.to_dict()
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'记录添加失败: {str(e)}'
+                'message': '记录添加失败'
             }
 
     @staticmethod
@@ -88,25 +92,13 @@ class RecordService:
         :return: 包含记录详情的字典
         """
         try:
-            record = db.session.execute(
-                db.select(Record).filter_by(record_id=record_id)
-            ).scalar_one()
-
-            video_name = None
-            result_id = None
-            if record.video_id:
-                try:
-                    video = db.session.execute(
-                        db.select(Video).filter_by(video_id=record.video_id)
-                    ).scalar_one()
-                    video_name = video.video_name
-                    result = db.session.execute(
-                        db.select(Result).filter_by(video_id=record.video_id)
-                    ).scalar_one()
-                    result_id = result.result_id
-                except NoResultFound:
-                    video_name = None
-                    result_id = None
+            record = db.session.get(Record, record_id)
+            if not record:
+                return {"code": "-1", "message": "记录不存在"}
+            video = db.session.get(Video, record.video_id) if record.video_id else None
+            video_name = video.video_name if video else None
+            result = Result.query.filter_by(video_id=record.video_id).order_by(Result.result_id.desc()).first() if video else None
+            result_id = result.result_id if result else None
 
             record_data = record.to_dict()
             record_data['video_name'] = video_name
@@ -116,10 +108,10 @@ class RecordService:
                 'message': '记录获取成功',
                 'record':record_data
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'记录获取失败: {str(e)}'
+                'message': '记录获取失败'
             }
 
     @staticmethod
@@ -131,23 +123,20 @@ class RecordService:
         """
         try:
             # 获取记录
-            record = Record.query.get(record_id)
+            record = db.session.get(Record, record_id)
+            if not record:
+                return {"code": "-1", "message": "记录不存在"}
             # 更新记录字段
-            if 'state' in data:
-                record.state = data['state']
-            if 'expiration_time' in data:
-                record.expiration_time = data['expiration_time']
-
-            # 更新关联视频名称
-            if 'video_name' in data and record.video_id:
-                try:
-                    video = Video.query.get(record.video_id)
-                    video.video_name = data['video_name']
-                except Exception as e:
-                    return {
-                        'code': '-1',
-                        'message': f'视频不存在: {str(e)}'
-                    }
+            if "video_name" in data:
+                video = db.session.get(Video, record.video_id) if record.video_id else None
+                if not video:
+                    return {"code": "-1", "message": "视频不存在"}
+                video.video_name = data["video_name"]
+            if "state" in data:
+                record.state = data["state"]
+            if "expiration_time" in data:
+                value = data["expiration_time"]
+                record.expiration_time = datetime.fromisoformat(value) if isinstance(value, str) and value else value or None
 
             db.session.commit()
             return {
@@ -155,11 +144,11 @@ class RecordService:
                 'message': '记录更新成功',
                 'record': record.to_dict()
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'记录更新失败: {str(e)}'
+                'message': '记录更新失败'
             }
 
     @staticmethod
@@ -170,7 +159,9 @@ class RecordService:
         """
         try:
             # 获取记录
-            record = Record.query.get(record_id)
+            record = db.session.get(Record, record_id)
+            if not record:
+                return {"code": "-1", "message": "记录不存在"}
 
             db.session.delete(record)
             db.session.commit()
@@ -179,11 +170,11 @@ class RecordService:
                 'message': '记录删除成功',
                 'record_id': record_id
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'记录删除失败: {str(e)}'
+                'message': '记录删除失败'
             }
 
     @staticmethod
@@ -249,9 +240,9 @@ class RecordService:
                     'per_page': page_size
                 }
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'记录筛选失败: {str(e)}'
+                'message': '记录筛选失败'
             }
