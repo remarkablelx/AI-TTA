@@ -1,16 +1,20 @@
 # AI-TTA
 
+本项目提供乒乓球视频上传、球体跟踪、姿态估计、动作识别和分析报告功能。它与 [remarkablelx/Paddle 的 V4.23 分支](https://github.com/remarkablelx/Paddle/tree/V4.23) 对应同一个项目。Paddle 仓库 fork 自 [UnicFor/PaddlePingPong](https://github.com/UnicFor/PaddlePingPong)。本仓库在根目录维护 Flask 后端，在 `vue/` 维护 Vue 3 + Vite 前端。
+
+仅验证 API 和数据库逻辑时，可直接跳至[轻量测试](#轻量测试)，无需安装 CUDA 或模型依赖。
+
 ## 核心框架
 
-[![Flask](https://img.shields.io/badge/Flask-2.0.x-blue)](https://flask.palletsprojects.com/)
+[![Flask](https://img.shields.io/badge/Flask-3.1.x-blue)](https://flask.palletsprojects.com/)
 [![Vue](https://img.shields.io/badge/Vue-3.x-brightgreen)](https://vuejs.org/)
 
 ## 相关技术栈
 
 **后端服务**  
 ![Python](https://img.shields.io/badge/Python-3.10+-blue?logo=python)
-![Flask](https://img.shields.io/badge/Flask-2.0.x-blue?logo=flask)
-![Flask-CORS](https://img.shields.io/badge/Flask--CORS-3.0.x-lightgrey)
+![Flask](https://img.shields.io/badge/Flask-3.1.x-blue?logo=flask)
+![Flask-CORS](https://img.shields.io/badge/Flask--CORS-5.0.x-lightgrey)
 
 **前端服务**  
 ![Vue3](https://img.shields.io/badge/Vue-3.x-brightgreen?logo=vue.js)
@@ -40,6 +44,7 @@
 ### 克隆仓库
 ```bash
 git clone https://github.com/remarkablelx/AI-TTA
+cd AI-TTA
 ```
 ---
 ## 后端部署
@@ -70,32 +75,51 @@ pip install mmcv==2.0.0 -f https://download.openmmlab.com/mmcv/dist/cu118/torch2
 ![1.png](setup%2F1.png)
 ![2.png](setup%2F2.png)
 
-### 修改`aimodel/report_gen/.env`的`QIANFAN_API_KEY`配置，使用自己的API
-![3.png](setup%2F3.png)
+### 本地配置
 
-### 然后导入数据库，修改`setup/shixun.sql`的账密配置并导入到本机数据库中
-![4.png](setup%2F4.png)
+在根目录复制以下模板。已有配置时请保留原文件。
 
-### 启动后端服务
-```bash
-python app.py
+```powershell
+Copy-Item .env.example .env
+Copy-Item aimodel/report_gen/.env.example aimodel/report_gen/.env
+Copy-Item vue/.env.example vue/.env
 ```
----
+
+- 根据 `setup/shixun.sql` 初始化独立的 MySQL 数据库。使用专用低权限账户，在根目录 `.env` 设置 `DB_USER`、`DB_PASSWORD`、`DB_HOST`、`DB_PORT`、`DB_NAME`。也可直接设置 `DATABASE_URI`，它优先于分项配置。
+- 设置 `QIANFAN_API_KEY` 时优先使用进程环境，其次依次检查 `aimodel/report_gen/.env` 和根目录 `.env`。仅生成报告时需要这个密钥和 OpenAI SDK。生成时会把骨骼关键点发送给千帆服务，使用前请确认数据授权。报告写入 `aimodel/report/`。
+- 安装 `python-dotenv` 后程序会读取文件。未安装时请直接设置系统环境变量。禁止提交实际的 `.env` 文件。已公开的凭据需要立即吊销并轮换，删除当前文件无法清除 Git 历史。
+- `FLASK_HOST`、`FLASK_PORT`、`FLASK_DEBUG` 默认分别为 `0.0.0.0`、`5000`、`False`。仅本机使用时建议把主机设为 `127.0.0.1`。开发服务器缺少完整的身份鉴权和资源归属检查，请勿直接暴露到公网。
+- 前端 `vue/.env` 中的 `VITE_API_BASE_URL` 默认使用 `http://localhost:5000`。修改后重启开发服务器或重新构建。所有 `VITE_` 变量都可能出现在浏览器产物中，禁止放入后端密钥。
+
+### 启动后端
+
+在项目根目录运行 `python app.py`，访问 `http://localhost:5000/` 应返回 `ok`。也可使用 Flask 的 `create_app()` 工厂。真实视频上传需要 OpenCV，完整推理仍需前述模型环境。上传目录为 `aimodel/video/`、`avatar/`，推理产物保存在 `aimodel/video_output/` 和 `aimodel/json/`。为这些目录配置适当的读写权限，保留示例文件。
+
 ## 前端部署
-### 启动前端服务（确保安装了node.js）
+
+使用 Node.js 22.12 或更新的兼容版本，在另一个终端执行以下命令。
+
 ```bash
 cd vue
-npm install
-```
-### 修改本机路由`vue/src/api/api.ts`
-![5.png](setup%2F5.png)
-### 打包
-```bash
-npm run build
-```
-### 启动前端服务
-```bash
-npm run preview
+npm ci
+npm run dev
 ```
 
+类型检查使用 `npm run type-check`，生产构建使用 `npm run build`，本地预览使用 `npm run preview`。
 
+## 轻量测试
+
+以下 PowerShell 命令在仓库外创建测试环境。测试使用内存 SQLite、临时目录和模拟的推理及报告服务，无需 MySQL、GPU 或外部 API。
+
+```powershell
+python -m venv ../ai-tta-test
+& ../ai-tta-test/Scripts/python.exe -m pip install Flask Flask-SQLAlchemy Flask-Cors PyMySQL python-dotenv pytest
+$env:PYTHONDONTWRITEBYTECODE = "1"
+& ../ai-tta-test/Scripts/pytest.exe -p no:cacheprovider -v tests/
+```
+
+Linux 或 macOS 激活相应虚拟环境并安装同一组依赖后，可运行 `PYTHONDONTWRITEBYTECODE=1 pytest -p no:cacheprovider -v tests/`。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 remarkablelx。使用第三方模型、数据和组件时请分别遵守其许可条件。

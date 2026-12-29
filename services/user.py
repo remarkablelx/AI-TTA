@@ -1,22 +1,15 @@
 from models.user import db, User
-from models.video import Video
-from models.record import Record
-from models.report import Report
-from models.result import Result
+from services.cleanup import remove_user
+from utils.path_security import save_upload, stored_path
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta
-import random
-import time
+import secrets
 import string
-import os
 
 # 验证码存储
 captcha_storage = {}
 CAPTCHA_EXPIRATION = 300  # 验证码有效期5分钟
 
-# 获取JWT密钥
-JWT_SECRET_KEY = os.getenv('JWT_SECRET_KEY', 'your-secret-key-here')
-JWT_ALGORITHM = 'HS256'
 
 class UserService:
     @staticmethod
@@ -27,7 +20,7 @@ class UserService:
         """
         # 生成随机字符:数字+大写字母
         characters = string.digits + string.ascii_uppercase
-        captcha_text = ''.join(random.choices(characters, k=length))
+        captcha_text = ''.join(secrets.choice(characters) for _ in range(length))
 
         return captcha_text
 
@@ -36,7 +29,7 @@ class UserService:
         """创建验证码并存储
         :return: 包含验证码ID和文本的字典
         """
-        captcha_id = f"captcha_{int(time.time() * 1000)}_{random.randint(1000, 9999)}"
+        captcha_id = secrets.token_urlsafe(24)
         captcha_text = UserService.generate_captcha()
         # 存储验证码
         captcha_storage[captcha_id] = {
@@ -56,21 +49,16 @@ class UserService:
         :param user_input: 用户输入的验证码
         :return: 验证是否通过
         """
-        if not captcha_id or not user_input:
+        if not isinstance(captcha_id, str) or not isinstance(user_input, str):
             return False
-        captcha_data = captcha_storage.get(captcha_id)
+        captcha_data = captcha_storage.pop(captcha_id, None)
         if not captcha_data:
             return False
         # 检查是否过期
         if datetime.now() > captcha_data['expire_at']:
             # 清理过期验证码
-            del captcha_storage[captcha_id]
             return False
-        # 验证用户输入
-        is_valid = user_input.upper() == captcha_data['text'].upper()
-        # 无论是否匹配都删除已使用的验证码
-        del captcha_storage[captcha_id]
-        return is_valid
+        return user_input.upper() == captcha_data["text"].upper()
 
     @staticmethod
     def register(account, password, captcha_id, captcha_input):
@@ -90,6 +78,8 @@ class UserService:
             }
 
         # 检查账号是否已存在
+        if not isinstance(account, str) or not account or not isinstance(password, str) or not password:
+            return {"code": "-1", "message": "账号和密码不能为空"}
         if User.query.filter_by(account=account).first():
             return {
                 'code': '-1',
@@ -113,11 +103,11 @@ class UserService:
                 'user_id': new_user.user_id,
                 'register_time': new_user.register_time
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'注册失败: {str(e)}'
+                'message': '注册失败'
             }
 
     @staticmethod
@@ -127,6 +117,8 @@ class UserService:
         :param password: 密码
         :return: 登录结果字典
         """
+        if not isinstance(account, str):
+            return {"code": "-1", "message": "账号格式错误"}
         user = User.query.filter_by(account=account).first()
 
         if not user:
@@ -135,7 +127,7 @@ class UserService:
                 'message': '账号不存在'
             }
 
-        if not check_password_hash(user.password, password):
+        if not isinstance(password, str) or not check_password_hash(user.password, password):
             return {
                 'code': '-1',
                 'message': '密码错误'
@@ -158,12 +150,14 @@ class UserService:
         :return: 登录结果字典
         """
         # 验证验证码
-        if not UserService.verify_captcha(captcha_id, captcha_text):
+        if not isinstance(account, str) or not UserService.verify_captcha(captcha_id, captcha_text):
             return {
                 'code': '-1',
                 'message': '短信验证码错误或已过期'
             }
 
+        if not isinstance(account, str):
+            return {"code": "-1", "message": "账号格式错误"}
         user = User.query.filter_by(account=account).first()
         if not user:
             return {
@@ -195,7 +189,7 @@ class UserService:
                 'message': '验证码错误或已过期'
             }
 
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
         if not user:
             return {
                 'code': '-1',
@@ -203,41 +197,18 @@ class UserService:
             }
 
         try:
-            # 获取用户的所有分析记录
-            records = Record.query.filter_by(user_id=user_id).all()
-
-            # 收集所有关联的video_id
-            video_ids = {record.video_id for record in records}
-
-            # 收集所有关联的result_id
-            results = Result.query.filter(Result.video_id.in_(video_ids)).all()
-            result_ids = {result.id for result in results}
-
-            # 删除用户的分析记录
-            Record.query.filter_by(user_id=user_id).delete()
-
-            # 删除分析报告（通过result_ids）
-            Report.query.filter(Report.result_id.in_(result_ids)).delete()
-
-            # 删除分析结果
-            Result.query.filter(Result.video_id.in_(video_ids)).delete()
-
-            # 删除视频
-            Video.query.filter(Video.id.in_(video_ids)).delete()
-
-            # 删除用户
-            db.session.delete(user)
+            remove_user(user)
             db.session.commit()
 
             return {
                 'code': '0',
                 'message': '账号注销成功'
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'账号注销失败: {str(e)}'
+                'message': '账号注销失败'
             }
 
     @staticmethod
@@ -257,51 +228,36 @@ class UserService:
                 'message': '图形验证码错误或已过期'
             }
 
-        user = User.query.get(user_id)
+        user = db.session.get(User, user_id)
 
         if not user:
             return {'code': '-1', 'message': '用户不存在'}
 
         try:
+            if not isinstance(new_password, str) or not new_password:
+                return {"code": "-1", "message": "新密码不能为空"}
             user.password = generate_password_hash(new_password)
             db.session.commit()
 
             return {'code': '0', 'message': '密码修改成功'}
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            return {'code': '-1', 'message': f'密码修改失败: {str(e)}'}
+            return {'code': '-1', 'message': '密码修改失败'}
 
     @staticmethod
-    def set_avatar(file_stream,user_id, avatar_path):
-        # 确保目录存在
-        os.makedirs(os.path.dirname(avatar_path), exist_ok=True)
-
-        # 保存文件到本地
-        file_stream.save(avatar_path)
-
-        user = User.query.get(user_id)
-
+    def set_avatar(file_stream, user_id, avatar_path):
+        user = db.session.get(User, user_id) if user_id else None
         if not user:
-            return {
-                'code': '-1',
-                'message': '用户不存在'
-            }
+            return {"code": "-1", "message": "用户不存在"}
         try:
-            user.avatar = avatar_path
-            db.session.commit()
-            return {
-                'code': '0',
-                'message': '头像设置成功',
-                'avatar': avatar_path
-            }
-
-        except Exception as e:
+            with save_upload(file_stream, avatar_path, "avatar") as path:
+                user.avatar = stored_path(path)
+                db.session.commit()
+            return {"code": "0", "message": "头像设置成功", "avatar": user.avatar}
+        except Exception:
             db.session.rollback()
-            return {
-                'code': '-1',
-                'message': f'头像设置失败: {str(e)}'
-            }
-        
+            return {"code": "-1", "message": "头像设置失败"}
+
     @staticmethod
     def update_personal_info(user_id, update_data):
         """更新用户个人信息
@@ -310,7 +266,7 @@ class UserService:
         :return: 操作结果字典
         """
         try:
-            user = User.query.get(user_id)
+            user = db.session.get(User, user_id)
             if not user:
                 return {
                     'code': '-1',
@@ -318,6 +274,10 @@ class UserService:
                 }
 
             # 遍历更新字段
+            allowed = {"nickname", "sex", "email", "note", "height", "weight", "location", "birth"}
+            update_data = {key: value for key, value in update_data.items() if key in allowed}
+            if isinstance(update_data.get("birth"), str):
+                update_data["birth"] = datetime.fromisoformat(update_data["birth"]) if update_data["birth"] else None
             for field, value in update_data.items():
                 setattr(user, field, value)
 
@@ -330,25 +290,27 @@ class UserService:
                 'updated_fields': { f"{field}": value for field, value in update_data.items() }
             }
 
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'更新个人信息失败: {str(e)}'
+                'message': '更新个人信息失败'
             }
 
     @staticmethod
     def get_user_info(user_id):
         try:
-            user = User.query.get(user_id)
+            user = db.session.get(User, user_id)
 
+            if not user:
+                return {'code': '-1', 'message': '用户不存在'}
             return {
                 'code': '1',
-                'message': '个人信息更新成功',
+                'message': '获取个人信息成功',
                 'user_info':user.to_dict()
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'获取个人信息失败: {str(e)}'
+                'message': '获取个人信息失败'
             }

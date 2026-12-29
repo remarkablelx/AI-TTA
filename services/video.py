@@ -1,7 +1,7 @@
 from models.video import db, Video
 from datetime import timedelta
 import os
-import cv2
+from utils.path_security import safe_path, save_upload, stored_path
 
 class VideoService:
     @staticmethod
@@ -14,38 +14,32 @@ class VideoService:
         """
         try:
             # 确保目录存在
-            os.makedirs(os.path.dirname(video_path), exist_ok=True)
-
-            # 保存文件到本地
-            file_stream.save(video_path)
-
-            # 获取视频元数据
-            video_info = VideoService.get_info(video_path)
-
-            # 创建新视频记录
-            new_video = Video(
-                video_name=video_name,
-                video_path=video_path,
-                video_size=os.path.getsize(video_path),
-                video_format=video_info.get('format'),
-                video_duration=video_info.get('duration'),
-                video_resolution=video_info.get('resolution'),
-                video_frame_rate=video_info.get('frame_rate')
-            )
-
-            db.session.add(new_video)
-            db.session.commit()
+            with save_upload(file_stream, video_path, "video") as path:
+                video_info = VideoService.get_info(str(path))
+                if video_info.get("code") == "-1":
+                    raise ValueError("无法读取视频")
+                new_video = Video(
+                    video_name=video_name,
+                    video_path=stored_path(path),
+                    video_size=path.stat().st_size,
+                    video_format=video_info.get("format"),
+                    video_duration=video_info.get("duration"),
+                    video_resolution=video_info.get("resolution"),
+                    video_frame_rate=video_info.get("frame_rate"),
+                )
+                db.session.add(new_video)
+                db.session.commit()
 
             return {
                 'code': '0',
                 'message': '视频上传成功',
                 'video_info': new_video.to_dict()
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'视频上传失败: {str(e)}'
+                'message': '视频上传失败'
             }
 
     @staticmethod
@@ -61,8 +55,10 @@ class VideoService:
                 'message': "视频文件不存在"
             }
 
+        cap = None
         try:
             # 使用 OpenCV 获取视频基础信息
+            import cv2
             cap = cv2.VideoCapture(video_path)
 
             if not cap.isOpened():
@@ -81,7 +77,6 @@ class VideoService:
             duration_seconds = int(frame_count / fps) if fps > 0 else 0
             duration = str(timedelta(seconds=duration_seconds))
 
-            cap.release()
 
             # 获取文件大小，转换为MB
             file_size = os.path.getsize(video_path)
@@ -99,12 +94,14 @@ class VideoService:
                 'frame_rate': round(fps, 2),
                 'video_size': f"{file_size_mb}MB"
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'视频信息获取失败: {str(e)}'
+                'message': '视频信息获取失败'
             }
-
+        finally:
+            if cap is not None:
+                cap.release()
 
     @staticmethod
     def get_video_info(video_id):
@@ -114,7 +111,7 @@ class VideoService:
         """
         try:
             # 从数据库获取视频
-            video = Video.query.get(video_id)
+            video = db.session.get(Video, video_id)
             if not video:
                 return {
                     'code': '-1',
@@ -126,10 +123,10 @@ class VideoService:
                 'message': '视频信息获取成功',
                 'video_info': video.to_dict()
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'获取视频信息失败: {str(e)}'
+                'message': '获取视频信息失败'
             }
 
     @staticmethod
@@ -141,7 +138,7 @@ class VideoService:
         """
         try:
             # 从数据库获取视频
-            video = Video.query.get(video_id)
+            video = db.session.get(Video, video_id)
             if not video:
                 return {
                     'code': '-1',
@@ -156,11 +153,11 @@ class VideoService:
                 'code': '0',
                 'message': '视频名称更新成功'
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'更新视频名称失败: {str(e)}'
+                'message': '更新视频名称失败'
             }
 
     @staticmethod
@@ -172,7 +169,7 @@ class VideoService:
         """
         try:
             # 从数据库获取视频
-            video = Video.query.get(video_id)
+            video = db.session.get(Video, video_id)
             if not video:
                 return {
                     'code': '-1',
@@ -180,24 +177,16 @@ class VideoService:
                 }
 
             # 检查新路径是否存在
-            if not os.path.exists(new_path):
-                return {
-                    'code': '-1',
-                    'message': '新视频文件不存在'
-                }
-
-            # 更新路径
-            video.video_path = new_path
-
-            # 获取新的视频信息
+            new_path = str(safe_path(new_path, "video"))
             video_info = VideoService.get_info(new_path)
-            if video_info.get('code') != '-1':
-                video.video_size = video_info.get('video_size')
-                video.video_format = video_info.get('format')
-                video.video_duration = video_info.get('duration')
-                video.video_resolution = video_info.get('resolution')
-                video.video_frame_rate = video_info.get('frame_rate')
-
+            if video_info.get("code") == "-1":
+                return video_info
+            video.video_path = stored_path(new_path)
+            video.video_size = os.path.getsize(new_path)
+            video.video_format = video_info.get("format")
+            video.video_duration = video_info.get("duration")
+            video.video_resolution = video_info.get("resolution")
+            video.video_frame_rate = video_info.get("frame_rate")
             db.session.commit()
 
             return {
@@ -205,9 +194,9 @@ class VideoService:
                 'message': '视频路径更新成功',
                 'new_video_info': video.to_dict()
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'更新视频路径失败: {str(e)}'
+                'message': '更新视频路径失败'
             }

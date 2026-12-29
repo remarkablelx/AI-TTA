@@ -2,9 +2,8 @@ from models.admin import db, Admin
 from models.user import User
 from models.video import Video
 from models.record import Record
-from models.report import Report
-from models.result import Result
-from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.security import check_password_hash
+from services.cleanup import remove_user, remove_unused_videos
 from sqlalchemy import or_, desc, asc, func
 
 
@@ -17,6 +16,8 @@ class AdminService:
         :return: 包含登录结果的字典
         """
         # 根据账号查询管理员信息
+        if not isinstance(account, str):
+            return {"code": "-1", "message": "账号格式错误"}
         admin = Admin.query.filter_by(account=account).first()
 
         if not admin:
@@ -26,7 +27,7 @@ class AdminService:
             }
 
         # 验证密码是否正确
-        if not check_password_hash(admin.password, password):
+        if not admin.password or not isinstance(password, str) or not check_password_hash(admin.password, password):
             return {
                 'code': '-1',
                 'message': '密码错误'
@@ -88,10 +89,10 @@ class AdminService:
                     'per_page': page_size
                 }
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'用户获取失败{str(e)}'
+                'message': '用户获取失败'
             }
 
     @staticmethod
@@ -101,17 +102,19 @@ class AdminService:
         :return: 用户信息字典
         """
         try:
-            user = User.query.get(user_id)
+            user = db.session.get(User, user_id)
+            if not user:
+                return {'code': '-1', 'message': '用户不存在'}
             return {
                 'code': 0,
                 'message': '用户信息获取成功',
                 'user_info':user.to_dict()
             }
 
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'用户信息获取失败{str(e)}'
+                'message': '用户信息获取失败'
             }
 
     @staticmethod
@@ -121,7 +124,7 @@ class AdminService:
         :return: 操作结果字典
         """
         try:
-            user = User.query.get(user_id)
+            user = db.session.get(User, user_id)
             if not user:
                 return {
                     'code': -1,
@@ -129,40 +132,18 @@ class AdminService:
                 }
 
             # 获取用户的所有分析记录
-            records = Record.query.filter_by(user_id=user_id).all()
-
-            # 收集所有关联的video_id
-            video_ids = {record.video_id for record in records}
-
-            # 收集所有关联的result_id
-            results = Result.query.filter(Result.video_id.in_(video_ids)).all()
-            result_ids = {result.id for result in results}
-
-            # 删除用户的分析记录
-            Record.query.filter_by(user_id=user_id).delete()
-
-            # 删除分析报告（通过result_ids）
-            Report.query.filter(Report.result_id.in_(result_ids)).delete()
-
-            # 删除分析结果
-            Result.query.filter(Result.video_id.in_(video_ids)).delete()
-
-            # 删除视频
-            Video.query.filter(Video.video_id.in_(video_ids)).delete()
-
-            # 删除用户
-            db.session.delete(user)
+            remove_user(user)
             db.session.commit()
 
             return {
                 'code': 0,
                 'message': '用户删除成功', 'user_id': user_id
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': -1,
-                'message': f'用户删除失败: {str(e)}'
+                'message': '用户删除失败'
             }
 
     @staticmethod
@@ -250,10 +231,10 @@ class AdminService:
                     'per_page': page_size
                 }
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': -1,
-                'message': f'用户获取失败: {str(e)}'
+                'message': '用户获取失败'
             }
 
     @staticmethod
@@ -292,10 +273,10 @@ class AdminService:
                     'per_page': page_size
                 }
             }
-        except Exception as e:
+        except Exception:
             return {
                 'code': '-1',
-                'message': f'获取分析记录失败{str(e)}'
+                'message': '获取分析记录失败'
             }
 
     @staticmethod
@@ -305,25 +286,14 @@ class AdminService:
         :return: 操作结果字典
         """
         try:
-            record = Record.query.get(record_id)
-            if not record_id:
-                return {
-                    'code': -1,
-                    'message': '用户不存在'
-                }
-
-            video = Video.query.get(record.video_id)
-            if video:
-                result = Result.query.filter_by(video_id=record.video_id).first()
-                if result:
-                    report = Report.query.filter_by(result_id=result.result_id).first()
-                    if report:
-                        db.session.delete(report)
-                    db.session.delete(result)
-                db.session.delete(video)
-
-            # 删除分析记录
+            record = db.session.get(Record, record_id)
+            if not record:
+                return {"code": "-1", "message": "记录不存在"}
+            video_id = record.video_id
             db.session.delete(record)
+            db.session.flush()
+            if video_id is not None:
+                remove_unused_videos({video_id})
             db.session.commit()
 
             return {
@@ -331,11 +301,11 @@ class AdminService:
                 'message': '分析记录删除成功',
                 "record_id": record_id
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': -1,
-                'message': f'分析记录删除失败: {str(e)}'
+                'message': '分析记录删除失败'
             }
 
     @staticmethod
@@ -397,11 +367,11 @@ class AdminService:
                     'per_page': page_size
                 }
             }
-        except Exception as e:
+        except Exception:
             db.session.rollback()
             return {
                 'code': '-1',
-                'message': f'记录筛选失败: {str(e)}'
+                'message': '记录筛选失败'
             }
 
 

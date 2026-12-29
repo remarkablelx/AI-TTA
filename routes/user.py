@@ -1,10 +1,10 @@
-import json
-import os
-
-from  flask import  Blueprint, request, jsonify, send_file
-
-user = Blueprint('user',__name__)
+from flask import Blueprint, request, jsonify, send_file
 from services.user import UserService
+from utils.path_security import safe_path, upload_path
+from utils.request_body import get_json_body
+
+user = Blueprint('user', __name__)
+
 
 @user.route('/captcha', methods=["POST"])
 def captcha():
@@ -16,7 +16,7 @@ def captcha():
 def register():
     """用户注册"""
     # 获取请求JSON数据：用户账号，用户密码，验证码编号，验证码内容
-    data = json.loads(request.data)
+    data = get_json_body()
     account = data.get('account')
     password = data.get('password')
     captcha_id = data.get('captcha_id')
@@ -28,7 +28,7 @@ def register():
 def password_login():
     """用户使用密码登录"""
     # 获取请求JSON数据：用户账号，用户密码
-    data = json.loads(request.data)
+    data = get_json_body()
     account = data.get('account')
     password = data.get('password')
     result = UserService.password_login(account, password)
@@ -38,7 +38,7 @@ def password_login():
 def captcha_login():
     """用户使用密码登录"""
     # 获取请求JSON数据：用户账号，验证码编号，验证码内容
-    data = json.loads(request.data)
+    data = get_json_body()
     account = data.get('account')
     captcha_id = data.get('captcha_id')
     captcha_text = data.get('captcha_text')
@@ -50,7 +50,7 @@ def captcha_login():
 def cancel_account():
     """注销账号"""
     # 获取请求JSON数据：用户编号，验证码编号，验证码内容
-    data = json.loads(request.data)
+    data = get_json_body()
     user_id = data.get('user_id')
     captcha_id = data.get('captcha_id')
     captcha_text = data.get('captcha_text')
@@ -61,7 +61,7 @@ def cancel_account():
 def set_password():
     """重新设置密码"""
     # 获取请求JSON数据：用户账号，新密码，验证码编号，验证码内容
-    data = json.loads(request.data)
+    data = get_json_body()
     user_id = data.get('user_id')
     new_password = data.get('new_password')
     captcha_id = data.get('captcha_id')
@@ -73,24 +73,15 @@ def set_password():
 def set_personal_info():
     """更新个人信息"""
     # 定义可修改的字段
-    info={'nickname', 'sex', 'email', 'note', 'height', 'weight', 'location', 'birth'}
-    # 获取请求JSON数据：用户编号，更新字典
-    data = json.loads(request.data)
-    user_id=data.get('user_id')
-    # 根据更新字典提取要修改的个人信息
-    update_data={}
-    for field in info:
-        if field in data:
-            update_data[field]=data[field]
+    data = get_json_body()
+    return jsonify(UserService.update_personal_info(data.get("user_id"), data))
 
-    result = UserService.update_personal_info(user_id, update_data)
-    return jsonify(result)
 
 @user.route('/get_personal_info', methods=["POST"])
 def get_personal_info():
     """获取个人详细信息"""
     # 获取请求JSON数据：用户编号
-    data = json.loads(request.data)
+    data = get_json_body()
     user_id = data.get('user_id')
     result = UserService.get_user_info(user_id)
     return jsonify(result)
@@ -104,27 +95,11 @@ def set_avatar():
 
     user_id = request.form.get('user_id')
 
-    filename = file.filename
-    avatar_name = os.path.splitext(file.filename)[0]
-    file_ext = os.path.splitext(filename)[1].lower()
-
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(current_dir)
-    avatar_dir = os.path.join(project_root, 'avatar', f"{avatar_name}{file_ext}")
-    result = UserService.set_avatar(file, user_id, avatar_dir)
-    return jsonify(result)
+    path = upload_path(file.filename, "avatar")
+    return jsonify(UserService.set_avatar(file, user_id, str(path)))
 
 
 @user.route('/get_avatar', methods=["POST"])
 def get_avatar():
-    """获取用户头像"""
-    data = json.loads(request.data)
-    avatar = data.get('avatar')
-
-    return send_file(
-        avatar,
-        conditional=True,
-        etag=True
-    )
-
-
+    path = safe_path(get_json_body().get("avatar"), "avatar")
+    return send_file(path, conditional=True, etag=True)

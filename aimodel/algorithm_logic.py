@@ -1,7 +1,19 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
+
 from typing import Dict, Any, Tuple
+
+
+MODEL_DIR = Path(__file__).resolve().parent
+
+
+def _output(directory, name):
+    path = MODEL_DIR / directory / name
+    if path.resolve() != path:
+        raise ValueError("推理输出路径无效")
+    return str(path)
 
 
 # 球轨迹检测算法调用
@@ -12,16 +24,16 @@ def ball_detect(video_path: str) -> Tuple[bool, Dict[str, Any]]:
             return False, {"error": f"输入视频文件不存在: {video_path}"}
 
         video_name = os.path.splitext(os.path.basename(video_path))[0]
-        video_out_path = os.path.join('aimodel','video_output', f'{video_name}_ball_detect.mp4')
-        json_out_path = os.path.join('aimodel','json', f'{video_name}_ball_detect.json')
+        video_out_path = _output('video_output', f'{video_name}_ball_detect.mp4')
+        json_out_path = _output('json', f'{video_name}_ball_detect.json')
 
         os.makedirs(os.path.dirname(video_out_path), exist_ok=True)
         os.makedirs(os.path.dirname(json_out_path), exist_ok=True)
 
         command = [
-            sys.executable, 'aimodel/balldetect_pos_vel/ball_detect.py',
+            sys.executable, str(MODEL_DIR / 'balldetect_pos_vel/ball_detect.py'),
             '--video_path', video_path,
-            '--model_path', 'aimodel/balldetect_pos_vel/ball_detect.pt',
+            '--model_path', str(MODEL_DIR / 'balldetect_pos_vel/ball_detect.pt'),
             '--video_out_path', video_out_path,
             '--json_out_path', json_out_path,
             '--extrapolation'
@@ -51,18 +63,20 @@ def pose_detect(video_path: str) -> Tuple[bool, Dict[str, Any]]:
             return False, {"error": f"输入文件不存在: {video_path}"}
 
         video_name = os.path.splitext(os.path.basename(video_path))[0]
-        output_dir_for_video = os.path.join('aimodel','video_output')
-        final_json_out_path = os.path.join('aimodel','json', f'{video_name}_pose_detect.json')
+        output_dir_for_video = _output('video_output', '')
+        _output('video_output', f'{video_name}_pose_detect.mp4')
+        _output('video_output', f'results_{video_name}.json')
+        final_json_out_path = _output('json', f'{video_name}_pose_detect.json')
 
         os.makedirs(output_dir_for_video, exist_ok=True)
         os.makedirs(os.path.dirname(final_json_out_path), exist_ok=True)
 
         command = [
-            sys.executable, 'aimodel/mmpose/predict.py',
-            'aimodel/mmpose/utils/coco_person.py',
-            'aimodel/mmpose/utils/model1.pth',
-            'aimodel/mmpose/utils/config.py',
-            'aimodel/mmpose/utils/model2.pth',
+            sys.executable, str(MODEL_DIR / 'mmpose/predict.py'),
+            str(MODEL_DIR / 'mmpose/utils/coco_person.py'),
+            str(MODEL_DIR / 'mmpose/utils/model1.pth'),
+            str(MODEL_DIR / 'mmpose/utils/config.py'),
+            str(MODEL_DIR / 'mmpose/utils/model2.pth'),
             '--input', video_path,
             '--output-root', output_dir_for_video,
             '--save-predictions',
@@ -103,11 +117,11 @@ def action_split(ball_json_path: str) -> Tuple[bool, Dict[str, Any]]:
         if not os.path.exists(ball_json_path):
             return False, {"error": f"球轨迹JSON文件不存在: {ball_json_path}"}
         ball_json_name = os.path.splitext(os.path.basename(ball_json_path))[0]
-        output_segment_json_path = os.path.join('aimodel','json', f"{ball_json_name}_segments.json")
+        output_segment_json_path = _output('json', f"{ball_json_name}_segments.json")
         os.makedirs(os.path.dirname(output_segment_json_path), exist_ok=True)
 
         command = [
-            sys.executable, 'aimodel/mmaction/segment.py',
+            sys.executable, str(MODEL_DIR / 'mmaction/segment.py'),
             '--ball-trajectory-json', ball_json_path,
             '--output-json', output_segment_json_path,
         ]
@@ -130,12 +144,13 @@ def action_detect(video_input_path: str, pose_json_path: str, segment_json_path:
     print("--- [4/4] 启动动作识别任务 ---")
     try:
         video_path = os.path.splitext(os.path.basename(video_input_path))[0]
-        output_video_path = os.path.join('video_output', f"{video_path}_action.mp4")
-        recognition_json_path = os.path.join('json', f"{video_path}_action.json")
+        output_video_path = _output('video_output', f"{video_path}_action.mp4")
+        recognition_json_path = _output('json', f"{video_path}_action.json")
 
-        config_path = 'mmaction/utils/stgcn_8xb16-pingpong-2d.py'
-        checkpoint_path = 'mmaction/utils/best_acc_top1_epoch_65.pth'
-        class_names_path = 'mmaction/utils/action.txt'
+        _output('video_output', 'multi_person_recognition_results.json')
+        config_path = str(MODEL_DIR / 'mmaction/utils/stgcn_8xb16-pingpong-2d.py')
+        checkpoint_path = str(MODEL_DIR / 'mmaction/utils/best_acc_top1_epoch_65.pth')
+        class_names_path = str(MODEL_DIR / 'mmaction/utils/action.txt')
 
         required_files = [video_input_path, pose_json_path, segment_json_path,
                           config_path, checkpoint_path, class_names_path]
@@ -146,7 +161,7 @@ def action_detect(video_input_path: str, pose_json_path: str, segment_json_path:
         os.makedirs(os.path.dirname(output_video_path), exist_ok=True)
 
         command = [
-            sys.executable, 'mmaction/infer.py',
+            sys.executable, str(MODEL_DIR / 'mmaction/infer.py'),
             '--video-input', video_input_path,
             '--video-output', output_video_path,
             '--pose-json', pose_json_path,
@@ -195,41 +210,15 @@ def report_generate(pose_json_path: str) -> Tuple[bool, Dict[str, Any]]:
         if not os.path.exists(pose_json_path):
             return False, {"error": f"错误: 骨骼点JSON文件不存在: {pose_json_path}"}
 
-        input_basename = os.path.splitext(os.path.basename(pose_json_path))[0]
-        output_report_path = os.path.join('aimodel', 'report', f"{input_basename}_report.md")
-        os.makedirs(os.path.dirname(output_report_path), exist_ok=True)
-
-        command = [
-            sys.executable,
-            'aimodel/report_gen/report.py',  # report.py 的路径
-            '--input',
-            pose_json_path
-        ]
-
-        print(f"执行命令: {' '.join(command)}")
-
         process = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-            encoding='utf-8',
-            timeout=600  # 10分钟超时，防止进程卡死
+            [sys.executable, str(MODEL_DIR / "report_gen/report.py"), "--input", pose_json_path],
+            capture_output=True, text=True, encoding="utf-8", timeout=600,
         )
-
-        if process.returncode == 0:
-            if not os.path.exists(output_report_path):
-                return False, {
-                    "error": f"脚本成功运行但未在预期位置找到报告文件: {output_report_path}\n"
-                             f"子进程输出: {process.stdout}\n"
-                             f"子进程错误: {process.stderr}"
-                }
-            print("--- 个性化报告生成成功 ---")
-            return True, {"report_path": os.path.abspath(output_report_path)}
-        else:
-            error_message = process.stderr if process.stderr else process.stdout
-            print(f"--- 个性化报告生成失败 ---\n{error_message}")
-            return False, {"error": error_message}
+        if process.returncode == 0 and process.stdout:
+            path = Path(process.stdout.splitlines()[-1]).resolve()
+            if path.parent == MODEL_DIR / "report" and path.suffix == ".md" and path.is_file():
+                return True, {"report_path": str(path)}
+        return False, {"error": "报告生成失败"}
 
     except subprocess.TimeoutExpired:
         return False, {"error": "错误：报告生成超时。任务可能过于复杂或网络延迟较高。"}
